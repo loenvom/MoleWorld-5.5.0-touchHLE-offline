@@ -1,0 +1,27 @@
+name: Probe runner virtualization
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
+          - os: macos-14
+          - os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Probe
+        run: |
+          uname -a
+          if [ "$(uname)" = "Linux" ]; then
+            ls -l /dev/kvm || true
+            grep -oE 'vmx|svm' /proc/cpuinfo | sort -u || true
+            nproc
+            free -h
+          else
+            sysctl kern.hv_support machdep.cpu.brand_string || true
+            sysctl -n hw.ncpu hw.memsize || true
+          fi
