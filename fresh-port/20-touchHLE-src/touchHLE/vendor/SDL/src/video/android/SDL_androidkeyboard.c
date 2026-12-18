@@ -29,6 +29,7 @@
 #include "SDL_androidkeyboard.h"
 
 #include "../../core/android/SDL_android.h"
+#include "../../core/android/SDL_moleworld_log.h"
 
 static SDL_Scancode Android_Keycodes[] = {
     SDL_SCANCODE_UNKNOWN, /* AKEYCODE_UNKNOWN */

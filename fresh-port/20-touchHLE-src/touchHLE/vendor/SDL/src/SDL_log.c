@@ -37,6 +37,42 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+extern const char *SDL_AndroidGetExternalStoragePath(void);
+
+/* [MoleWorld 诊断] 把 SDL 日志同时追加到应用外部文件目录的 sdl_log.txt。
+ * 用 __thread 防递归：SDL_AndroidGetExternalStoragePath 内部若打日志不会无限递归。 */
+void SDL_MoleWorldLogToFile(const char *tag, const char *message)
+{
+    static __thread int in_progress = 0;
+    if (in_progress || !message) {
+        return;
+    }
+    in_progress = 1;
+    const char *base = SDL_AndroidGetExternalStoragePath();
+    if (base && base[0]) {
+        char path[512];
+        int n = snprintf(path, sizeof(path), "%s/sdl_log.txt", base);
+        if (n > 0 && (size_t)n < sizeof(path)) {
+            int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+            if (fd >= 0) {
+                char line[2048];
+                int len = snprintf(line, sizeof(line), "%s: %s\n",
+                                   (tag && tag[0]) ? tag : "SDL", message);
+                if (len > 0) {
+                    size_t wlen = (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1;
+                    ssize_t ignored = write(fd, line, wlen);
+                    (void)ignored;
+                }
+                close(fd);
+            }
+        }
+    }
+    in_progress = 0;
+}
 #endif
 
 #include "stdlib/SDL_vacopy.h"
@@ -462,6 +498,7 @@ SDL_LogOutput(void *userdata, int category, SDL_LogPriority priority,
 
         SDL_snprintf(tag, SDL_arraysize(tag), "SDL/%s", GetCategoryPrefix(category));
         __android_log_write(SDL_android_priority[priority], tag, message);
+        SDL_MoleWorldLogToFile(tag, message);
     }
 #elif defined(__APPLE__) && (defined(SDL_VIDEO_DRIVER_COCOA) || defined(SDL_VIDEO_DRIVER_UIKIT))
     /* Technically we don't need Cocoa/UIKit, but that's where this function is defined for now.

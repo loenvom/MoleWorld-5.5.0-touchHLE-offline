@@ -284,6 +284,7 @@ static void checkJNIReady(void);
  This file links the Java side of Android with libsdl
 *******************************************************************************/
 #include <jni.h>
+#include "SDL_moleworld_log.h"
 
 
 /*******************************************************************************

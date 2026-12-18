@@ -28,6 +28,7 @@
 // Common to stub version and non-stub version of functions
 #include <jni.h>
 #include <android/log.h>
+#include "../../core/android/SDL_moleworld_log.h"
 
 #define TAG "hidapi"
 

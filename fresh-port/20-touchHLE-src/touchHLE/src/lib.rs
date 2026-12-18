@@ -27,6 +27,8 @@
 
 #[macro_use]
 mod log;
+#[cfg(target_os = "android")]
+mod android_crash;
 mod abi;
 mod audio;
 mod bundle;
@@ -98,6 +100,10 @@ pub extern "C" fn SDL_main(
             echo!("Panic: {}", payload);
         }
     }));
+
+    // [诊断版] 安装原生崩溃信号处理器并记录当前线程实际栈大小/页大小。
+    android_crash::install();
+    android_crash::log_runtime_info();
 
     // [MoleWorld 点击即玩] touchHLE 默认传空参数 → 弹出 app 选择器。这里改为:把内置在
     // APK assets 里的 MoleWorld.ipa 复制到外部存储的 touchHLE_apps/(touchHLE 的

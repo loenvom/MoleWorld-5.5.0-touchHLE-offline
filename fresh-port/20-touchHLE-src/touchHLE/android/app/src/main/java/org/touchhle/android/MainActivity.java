@@ -125,6 +125,10 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // [诊断版] 尽早安装未捕获异常处理器、抓 logcat、把上次日志导出到 下载/MoleWorldLogs。
+        CrashLogManager.install(this);
+        CrashLogManager.startLogcatCapture(this);
+        CrashLogManager.exportLogsAsync(this, true);
         super.onCreate(savedInstanceState);
         reportOtherAudio();
         // targetSdk 31 的应用在安卓 13+ 上,系统会在建第一个通知渠道时弹「是否允许通知」(应用在前台时)。
