@@ -5,25 +5,22 @@ on:
   workflow_dispatch:
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-          - os: ubuntu-24.04-arm
-          - os: macos-14
-          - os: macos-15
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     steps:
-      - name: Probe
+      - name: Probe NDK libc++ alignment
         run: |
           uname -a
-          if [ "$(uname)" = "Linux" ]; then
-            ls -l /dev/kvm || true
-            grep -oE 'vmx|svm' /proc/cpuinfo | sort -u || true
-            nproc
-            free -h
-          else
-            sysctl kern.hv_support machdep.cpu.brand_string || true
-            sysctl -n hw.ncpu hw.memsize || true
-          fi
+          ls -l /dev/kvm || true
+          grep -oE 'vmx|svm' /proc/cpuinfo | sort -u || true
+          echo "--- NDK dirs ---"
+          ls -la /usr/local/lib/android/sdk/ndk || true
+          echo "--- libc++_shared.so LOAD aligns ---"
+          for f in /usr/local/lib/android/sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so; do
+            echo "== $f"
+            ls -l "$f"
+            readelf -lW "$f" | grep LOAD
+          done
+          echo "--- NDK 27.3 aarch64 libs ---"
+          ls /usr/local/lib/android/sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/ | grep -E 'c\+\+|unwind' | head -20
+          echo "--- clang version ---"
+          /usr/local/lib/android/sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --version | head -2
