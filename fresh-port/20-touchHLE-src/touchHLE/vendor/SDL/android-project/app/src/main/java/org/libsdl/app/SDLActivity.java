@@ -707,7 +707,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     // Start up the C app thread and enable sensor input for the first time
                     // FIXME: Why aren't we enabling sensor input at start?
 
-                    mSDLThread = new Thread(new SDLMain(), "SDLThread");
+                    // touchHLE's native call chain (SDL_PumpEvents -> JNI input polling)
+                    // runs on this thread and overflows Android's default ~1 MB stack
+                    // (StackOverflowError -> SIGABRT). Give SDLThread a 16 MB stack.
+                    mSDLThread = new Thread(
+                        Thread.currentThread().getThreadGroup(),
+                        new SDLMain(),
+                        "SDLThread",
+                        16L * 1024 * 1024
+                    );
                     mSurface.enableSensor(Sensor.TYPE_ACCELEROMETER, true);
                     mSDLThread.start();
 
