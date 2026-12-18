@@ -43,16 +43,33 @@ jobs:
 
       - name: Create AVD
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME"
           SDKMANAGER=$(ls "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
           AVDMANAGER=$(dirname "$SDKMANAGER")/avdmanager
-          echo no | "$AVDMANAGER" create avd -n mole30 -k "system-images;android-30;google_apis;x86_64" --force
+          printf 'no\n' | "$AVDMANAGER" create avd -n mole30 -k "system-images;android-30;google_apis;x86_64" -p "$ANDROID_AVD_HOME/mole30.avd" --force
+          echo "--- avd files ---"
+          ls -la "$ANDROID_AVD_HOME"
+          emulator -list-avds
           emulator -accel-check || true
 
       - name: Boot emulator
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
           emulator -avd mole30 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulator.log 2>&1 &
-          adb wait-for-device
-          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'
+          EMUPID=$!
+          sleep 10
+          echo "--- emulator.log ---"
+          tail -60 /tmp/emulator.log || true
+          if ! kill -0 $EMUPID 2>/dev/null; then
+            echo "emulator exited early"
+            cat /tmp/emulator.log
+            exit 1
+          fi
+          timeout 180 adb wait-for-device || { echo "adb wait-for-device timeout"; cat /tmp/emulator.log; exit 1; }
+          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done' || { echo "boot_completed timeout"; cat /tmp/emulator.log; exit 1; }
           adb shell getprop ro.product.cpu.abilist
           adb shell getprop ro.dalvik.vm.native.bridge
           adb shell settings put global window_animation_scale 0
