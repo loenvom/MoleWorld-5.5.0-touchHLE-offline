@@ -9,6 +9,8 @@
 pluginManagement {
     repositories {
         google()
+        // GitHub Actions 共享 IP 访问 Maven Central 常被 429 限流，优先走 Google 的官方镜像
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -18,6 +20,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // GitHub Actions 共享 IP 访问 Maven Central 常被 429 限流，优先走 Google 的官方镜像
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }
