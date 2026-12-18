@@ -1,5 +1,7 @@
 name: Probe runner virtualization
 on:
+  push:
+    branches: [probe/runner-virt]
   workflow_dispatch:
 jobs:
   probe:
