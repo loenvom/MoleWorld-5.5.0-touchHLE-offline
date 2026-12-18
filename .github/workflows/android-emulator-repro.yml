@@ -1,4 +1,4 @@
-name: Android emulator repro (issue #15)
+name: Android diagnostic APK emulator test
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -27,7 +27,6 @@ jobs:
         run: |
           ls -l /dev/kvm
           sudo chmod 666 /dev/kvm
-          grep -oE 'vmx|svm' /proc/cpuinfo | sort -u
 
       - name: Install Android emulator and API 30 x86_64 image
         run: |
@@ -35,7 +34,6 @@ jobs:
           if [ -z "$SDKMANAGER" ]; then
             SDKMANAGER=$(ls "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
           fi
-          echo "SDKMANAGER=$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64"
           echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
@@ -49,120 +47,66 @@ jobs:
           SDKMANAGER=$(ls "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
           AVDMANAGER=$(dirname "$SDKMANAGER")/avdmanager
           printf 'no\n' | "$AVDMANAGER" create avd -n mole30 -k "system-images;android-30;google_apis;x86_64" -p "$ANDROID_AVD_HOME/mole30.avd" --force
-          echo "--- avd files ---"
-          ls -la "$ANDROID_AVD_HOME"
           emulator -list-avds
-          emulator -accel-check || true
 
       - name: Boot emulator
         run: |
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           export ANDROID_USER_HOME="$HOME/.android"
           emulator -avd mole30 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulator.log 2>&1 &
-          EMUPID=$!
-          sleep 10
-          echo "--- emulator.log ---"
-          tail -60 /tmp/emulator.log || true
-          if ! kill -0 $EMUPID 2>/dev/null; then
-            echo "emulator exited early"
-            cat /tmp/emulator.log
-            exit 1
-          fi
-          timeout 180 adb wait-for-device || { echo "adb wait-for-device timeout"; cat /tmp/emulator.log; exit 1; }
-          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done' || { echo "boot_completed timeout"; cat /tmp/emulator.log; exit 1; }
-          adb shell getprop ro.product.cpu.abilist
-          adb shell getprop ro.dalvik.vm.native.bridge
+          timeout 180 adb wait-for-device
+          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           adb shell wm dismiss-keyguard || true
 
-      - name: Download original APK
-        run: |
-          curl -fL --retry 3 -o /tmp/original.apk "https://github.com/moleworld-dev/MoleWorld-5.5.0-touchHLE-offline/releases/download/v1.0.1-beta/MoleWorld_v1.0.1_beta_Android_AArch64.apk"
-          echo "cb81f3c96c7596d64cceac984bfc949136cd4cae1a426939e701689827315c49  /tmp/original.apk" | sha256sum -c -
-
-      - name: Download fixed APK artifact
+      - name: Download diagnostic APK
         uses: actions/download-artifact@v4
         with:
           name: touchHLE_Android_AArch64
-          run-id: 50263937188
+          run-id: 50270202686
           repository: ${{ github.repository }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: /tmp/fixed
+          path: /tmp/diag
 
-      - name: Test original APK
+      - name: Install and run diagnostic APK
         run: |
           set +e
-          adb install -r /tmp/original.apk
-          adb shell pm list packages | grep touchhle
-          adb logcat -c
-          adb logcat -v threadtime > /tmp/logcat_original.txt 2>&1 &
-          LOGPID=$!
+          APK=$(find /tmp/diag -name '*.apk' | head -1)
+          echo "APK=$APK"
+          ls -l "$APK"
+          adb install -r "$APK"
+          adb shell dumpsys package org.touchhle.android.unofficial | grep -E 'versionName|primaryCpuAbi|flags' | head -5
           adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
-          CRASH=0
-          for i in $(seq 1 60); do
-            sleep 3
-            if grep -qE 'StackOverflowError|Fatal signal 6|SIGABRT|JNI DETECTED ERROR' /tmp/logcat_original.txt; then
-              echo "CRASH DETECTED at ${i}x3s"
-              CRASH=1
-              break
-            fi
-            if ! adb shell pidof org.touchhle.android.unofficial >/dev/null 2>&1; then
-              echo "PROCESS GONE at ${i}x3s"
-              CRASH=1
-              break
-            fi
-          done
+          sleep 20
+          echo "--- app external files after run ---"
+          adb shell run-as org.touchhle.android.unofficial ls -l files 2>&1 || true
+          echo "--- Downloads after first run ---"
+          adb shell ls -l /sdcard/Download/MoleWorldLogs 2>&1 || true
+          echo "--- relaunch to trigger export of crash logs ---"
+          adb shell am force-stop org.touchhle.android.unofficial
           sleep 2
-          adb logcat -d -v threadtime > /tmp/logcat_original_full.txt 2>&1
-          kill $LOGPID 2>/dev/null
-          echo "CRASH=$CRASH"
-          grep -E 'StackOverflowError|Fatal signal|JNI DETECTED|SDLThread|跳转 guest|Running main function|touchHLE' /tmp/logcat_original_full.txt | tail -40
-          adb exec-out screencap -p > /tmp/screen_original.png 2>/dev/null || true
-
-      - name: Test fixed APK
-        run: |
-          set +e
-          adb uninstall org.touchhle.android.unofficial
-          FIXED=$(find /tmp/fixed -name '*.apk' | head -1)
-          echo "FIXED=$FIXED"
-          ls -l "$FIXED"
-          adb install -r "$FIXED"
-          adb shell dumpsys package org.touchhle.android.unofficial | grep -E 'versionName|primaryCpuAbi' | head -5
-          adb logcat -c
-          adb logcat -v threadtime > /tmp/logcat_fixed.txt 2>&1 &
-          LOGPID=$!
           adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
-          CRASH=0
-          for i in $(seq 1 60); do
-            sleep 3
-            if grep -qE 'StackOverflowError|Fatal signal 6|SIGABRT|JNI DETECTED ERROR' /tmp/logcat_fixed.txt; then
-              echo "CRASH DETECTED at ${i}x3s"
-              CRASH=1
-              break
-            fi
-            if ! adb shell pidof org.touchhle.android.unofficial >/dev/null 2>&1; then
-              echo "PROCESS GONE at ${i}x3s"
-              CRASH=1
-              break
-            fi
+          sleep 12
+          echo "--- Downloads after relaunch ---"
+          adb shell ls -l /sdcard/Download/MoleWorldLogs 2>&1 || true
+          mkdir -p /tmp/diag-logs
+          adb pull /sdcard/Download/MoleWorldLogs /tmp/diag-logs 2>&1 || true
+          echo "--- pulled ---"
+          ls -laR /tmp/diag-logs 2>&1 || true
+          for f in /tmp/diag-logs/MoleWorldLogs/* /tmp/diag-logs/*; do
+            if [ -f "$f" ]; then echo "=== $f ==="; head -c 4000 "$f"; echo; fi
           done
-          sleep 2
-          adb logcat -d -v threadtime > /tmp/logcat_fixed_full.txt 2>&1
-          kill $LOGPID 2>/dev/null
-          echo "CRASH=$CRASH"
-          grep -E 'StackOverflowError|Fatal signal|JNI DETECTED|SDLThread|跳转 guest|Running main function|touchHLE' /tmp/logcat_fixed_full.txt | tail -40
-          adb exec-out screencap -p > /tmp/screen_fixed.png 2>/dev/null || true
+          adb logcat -d -v threadtime > /tmp/logcat_full.txt 2>&1
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-repro-logs
+          name: diag-emulator-logs
           path: |
             /tmp/emulator.log
-            /tmp/logcat_original*.txt
-            /tmp/logcat_fixed*.txt
-            /tmp/screen_*.png
+            /tmp/logcat_full.txt
+            /tmp/diag-logs
           if-no-files-found: ignore
