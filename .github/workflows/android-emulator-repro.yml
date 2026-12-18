@@ -1,0 +1,151 @@
+name: Android emulator repro (issue #15)
+
+on:
+  push:
+    branches: [test/android-emulator-repro]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          submodules: false
+
+      - name: Check KVM
+        run: |
+          ls -l /dev/kvm
+          sudo chmod 666 /dev/kvm
+          grep -oE 'vmx|svm' /proc/cpuinfo | sort -u
+
+      - name: Install Android emulator and API 30 x86_64 image
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || true)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER=$(ls "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
+          fi
+          echo "SDKMANAGER=$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64"
+          echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Create AVD
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
+          AVDMANAGER=$(dirname "$SDKMANAGER")/avdmanager
+          echo no | "$AVDMANAGER" create avd -n mole30 -k "system-images;android-30;google_apis;x86_64" --force
+          emulator -accel-check || true
+
+      - name: Boot emulator
+        run: |
+          emulator -avd mole30 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulator.log 2>&1 &
+          adb wait-for-device
+          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell wm dismiss-keyguard || true
+
+      - name: Download original APK
+        run: |
+          curl -fL --retry 3 -o /tmp/original.apk "https://github.com/moleworld-dev/MoleWorld-5.5.0-touchHLE-offline/releases/download/v1.0.1-beta/MoleWorld_v1.0.1_beta_Android_AArch64.apk"
+          echo "cb81f3c96c7596d64cceac984bfc949136cd4cae1a426939e701689827315c49  /tmp/original.apk" | sha256sum -c -
+
+      - name: Download fixed APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: touchHLE_Android_AArch64
+          run-id: 50263937188
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/fixed
+
+      - name: Test original APK
+        run: |
+          set +e
+          adb install -r /tmp/original.apk
+          adb shell pm list packages | grep touchhle
+          adb logcat -c
+          adb logcat -v threadtime > /tmp/logcat_original.txt 2>&1 &
+          LOGPID=$!
+          adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
+          CRASH=0
+          for i in $(seq 1 60); do
+            sleep 3
+            if grep -qE 'StackOverflowError|Fatal signal 6|SIGABRT|JNI DETECTED ERROR' /tmp/logcat_original.txt; then
+              echo "CRASH DETECTED at ${i}x3s"
+              CRASH=1
+              break
+            fi
+            if ! adb shell pidof org.touchhle.android.unofficial >/dev/null 2>&1; then
+              echo "PROCESS GONE at ${i}x3s"
+              CRASH=1
+              break
+            fi
+          done
+          sleep 2
+          adb logcat -d -v threadtime > /tmp/logcat_original_full.txt 2>&1
+          kill $LOGPID 2>/dev/null
+          echo "CRASH=$CRASH"
+          grep -E 'StackOverflowError|Fatal signal|JNI DETECTED|SDLThread|跳转 guest|Running main function|touchHLE' /tmp/logcat_original_full.txt | tail -40
+          adb exec-out screencap -p > /tmp/screen_original.png 2>/dev/null || true
+
+      - name: Test fixed APK
+        run: |
+          set +e
+          adb uninstall org.touchhle.android.unofficial
+          FIXED=$(find /tmp/fixed -name '*.apk' | head -1)
+          echo "FIXED=$FIXED"
+          ls -l "$FIXED"
+          adb install -r "$FIXED"
+          adb shell dumpsys package org.touchhle.android.unofficial | grep -E 'versionName|primaryCpuAbi' | head -5
+          adb logcat -c
+          adb logcat -v threadtime > /tmp/logcat_fixed.txt 2>&1 &
+          LOGPID=$!
+          adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
+          CRASH=0
+          for i in $(seq 1 60); do
+            sleep 3
+            if grep -qE 'StackOverflowError|Fatal signal 6|SIGABRT|JNI DETECTED ERROR' /tmp/logcat_fixed.txt; then
+              echo "CRASH DETECTED at ${i}x3s"
+              CRASH=1
+              break
+            fi
+            if ! adb shell pidof org.touchhle.android.unofficial >/dev/null 2>&1; then
+              echo "PROCESS GONE at ${i}x3s"
+              CRASH=1
+              break
+            fi
+          done
+          sleep 2
+          adb logcat -d -v threadtime > /tmp/logcat_fixed_full.txt 2>&1
+          kill $LOGPID 2>/dev/null
+          echo "CRASH=$CRASH"
+          grep -E 'StackOverflowError|Fatal signal|JNI DETECTED|SDLThread|跳转 guest|Running main function|touchHLE' /tmp/logcat_fixed_full.txt | tail -40
+          adb exec-out screencap -p > /tmp/screen_fixed.png 2>/dev/null || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-repro-logs
+          path: |
+            /tmp/emulator.log
+            /tmp/logcat_original*.txt
+            /tmp/logcat_fixed*.txt
+            /tmp/screen_*.png
+          if-no-files-found: ignore
